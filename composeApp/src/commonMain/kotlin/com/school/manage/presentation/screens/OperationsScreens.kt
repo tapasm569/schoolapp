@@ -1,11 +1,9 @@
 package com.school.manage.presentation.screens
 
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -179,7 +177,7 @@ fun EnquiryScreen(
                     border = BorderStroke(1.dp, colors.borderCard),
                     modifier = Modifier.fillMaxWidth().padding(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("New Admission Enquiry", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textPrimary)
                         CustomRoundedInput(value = studentName, onValueChange = { studentName = it }, placeholder = "Student Name")
                         CustomRoundedInput(value = parentName, onValueChange = { parentName = it }, placeholder = "Parent / Guardian Name")
@@ -269,7 +267,7 @@ fun StaffLogsScreen(
             if (logs.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        Text("No staff check-in logs recorded yet. Tap + to record.", color = colors.textSecondary)
+                        Text("No staff logs recorded.", color = colors.textSecondary)
                     }
                 }
             } else {
@@ -312,7 +310,7 @@ fun StaffLogsScreen(
                     border = BorderStroke(1.dp, colors.borderCard),
                     modifier = Modifier.fillMaxWidth().padding(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Log Staff Check-In", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textPrimary)
                         Box {
                             DropdownTriggerInput(
@@ -413,7 +411,7 @@ fun AnnouncementsScreen(
             if (announcements.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        Text("No announcements published yet. Tap + to broadcast a notice.", color = colors.textSecondary)
+                        Text("No announcements published.", color = colors.textSecondary)
                     }
                 }
             } else {
@@ -621,7 +619,7 @@ fun MessagesScreen(
                         Box {
                             DropdownTriggerInput(
                                 label = "Select Enrolled Student",
-                                value = if (selectedStudent == null) "Tap to choose student" else (selectedStudent!!.name + " (" + selectedStudent!!.gradeClass + ")"),
+                                value = if (selectedStudent == null) "Select Student" else (selectedStudent!!.name + " (" + selectedStudent!!.gradeClass + ")"),
                                 onClick = { showStudentDropdown = true }
                             )
                             DropdownMenu(expanded = showStudentDropdown, onDismissRequest = { showStudentDropdown = false }) {

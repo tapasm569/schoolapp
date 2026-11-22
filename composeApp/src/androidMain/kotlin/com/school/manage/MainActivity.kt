@@ -19,11 +19,15 @@ import com.google.firebase.FirebaseApp
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.initialize
 import com.school.manage.core.database.AppDatabase
+import com.school.manage.core.utils.AndroidPdfPrintContextHolder
 import com.school.manage.presentation.navigation.AppNavHost
+import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AndroidPdfPrintContextHolder.appContext = applicationContext
+        AndroidPdfPrintContextHolder.activityRef = WeakReference(this)
         try { val f = Class.forName("com.school.manage.core.utils.ProfilePhotoUtils_androidKt").getDeclaredField("appContextRef"); f.isAccessible = true; f.set(null, applicationContext) } catch (_: Exception) {}
 
         try {
@@ -70,5 +74,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppNavHost(database = database)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AndroidPdfPrintContextHolder.activityRef = WeakReference(this)
     }
 }

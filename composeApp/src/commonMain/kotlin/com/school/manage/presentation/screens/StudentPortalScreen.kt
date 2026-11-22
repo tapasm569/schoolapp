@@ -1,4 +1,7 @@
 package com.school.manage.presentation.screens
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import com.school.manage.core.utils.getCurrentEpochMillis
 import com.school.manage.core.utils.rememberPdfPickerLauncher
@@ -12,13 +15,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -89,11 +89,20 @@ val primaryColor = MaterialTheme.colorScheme.primary
     val studentClass = student?.gradeClass ?: ""
     val studentName = student?.name ?: "Student"
 
+    val sysDate = remember { com.school.manage.core.utils.getSystemCurrentDate() }
+    val batches by database.batchDao().getBatchesBySchool(schoolCode).collectAsState(initial = emptyList())
+    val rawPenaltyRules by database.feeDao().getLateFeeRulesBySchool(schoolCode).collectAsState(initial = emptyList())
+    val effectiveRules = remember(rawPenaltyRules, schoolCode) {
+        com.school.manage.core.utils.FeeCalculator.effectiveRules(rawPenaltyRules, schoolCode)
+    }
+
     // Dynamic data flows for student's class
     val homeworkList by database.homeworkDao().getHomeworkBySchool(schoolCode).collectAsState(initial = emptyList())
     val classworkList by database.classworkDao().getClassworkBySchool(schoolCode).collectAsState(initial = emptyList())
     val questionBankList by database.questionBankDao().getQuestionsBySchool(schoolCode).collectAsState(initial = emptyList())
     val examList by database.examDao().getExamsBySchool(schoolCode).collectAsState(initial = emptyList())
+    val examDefList by database.examDao().getExamDefinitionsBySchool(schoolCode).collectAsState(initial = emptyList())
+    val timetableList by database.timetableDao().getTimetableBySchool(schoolCode).collectAsState(initial = emptyList())
     val onlineClasses by database.onlineClassDao().getOnlineClassesBySchool(schoolCode).collectAsState(initial = emptyList())
     val leaves by database.leaveDao().getLeavesBySchool(schoolCode).collectAsState(initial = emptyList())
     val allAnnouncements by database.announcementDao().getAnnouncementsBySchool(schoolCode).collectAsState(initial = emptyList())
@@ -108,22 +117,37 @@ val primaryColor = MaterialTheme.colorScheme.primary
     val studentClasswork = classworkList.filter { it.gradeClass.equals(studentClass, ignoreCase = true) || it.gradeClass.isBlank() }
     val studentQuestionBank = questionBankList.filter { it.gradeClass.equals(studentClass, ignoreCase = true) }
     val studentExams = examList.filter { it.gradeClass.equals(studentClass, ignoreCase = true) || it.gradeClass.isBlank() }
+    val studentExamDefs = examDefList.filter { it.targetClass.equals(studentClass, ignoreCase = true) || it.targetClass.isBlank() }
+    val studentTimetable = timetableList.filter { it.gradeClass.equals(studentClass, ignoreCase = true) }
     val studentOnlineClasses = onlineClasses.filter { it.gradeClass.equals(studentClass, ignoreCase = true) || it.gradeClass.isBlank() }
-    val myLeaves = leaves.filter { it.applicantName.equals(studentName, ignoreCase = true) }
+    val myLeaves = leaves.filter {
+        it.applicantName.trim().equals(studentName.trim(), ignoreCase = true) &&
+        it.applicantType.equals("STUDENT", ignoreCase = true)
+    }
 
     // Active bottom-sheet / modal state
     var activeModal by remember { mutableStateOf<String?>(null) }
     var fullScreenImage by remember { mutableStateOf<String?>(null) }
 
     // Leave form state
-    var leaveStartDate by remember { mutableStateOf("05/10/2026") }
-    var leaveEndDate by remember { mutableStateOf("06/10/2026") }
+    var leaveStartDate by remember { mutableStateOf(sysDate.formatted) }
+    var leaveEndDate by remember { mutableStateOf(sysDate.formatted) }
+    var showLeaveStartPicker by remember { mutableStateOf(false) }
+    var showLeaveEndPicker by remember { mutableStateOf(false) }
     var leaveReason by remember { mutableStateOf("") }
     var leaveSubmittedMsg by remember { mutableStateOf("") }
 
     val totalPaid = feeRecords.sumOf { it.amountPaid }.toInt()
-    val totalFee = (student?.monthlyFee ?: 0.0).toInt()
-    val dueAmount = maxOf(0, totalFee - totalPaid)
+    val batchRate = batches.find { it.batchName.equals(studentClass, ignoreCase = true) }?.defaultMonthlyTuition ?: 0.0
+    val effectiveMonthlyRate = if ((student?.monthlyFee ?: 0.0) > 0.0) student!!.monthlyFee else batchRate
+    val dueStatuses = remember(student, feeRecords, effectiveRules, effectiveMonthlyRate, sysDate) {
+        val st = student ?: return@remember emptyList()
+        com.school.manage.core.utils.FeeCalculator.calculateDueMonthsWithAmounts(
+            st, feeRecords, effectiveRules, effectiveMonthlyRate, sysDate
+        ).filter { it.isDue && !it.isPaid }
+    }
+    val dueAmount = (dueStatuses.sumOf { it.baseFee + it.lateFee }).toInt()
+    val totalFee = totalPaid + dueAmount
 
     val presentDays = attendanceList.count { it.status.equals("PRESENT", ignoreCase = true) }
     val absentDays = attendanceList.count { it.status.equals("ABSENT", ignoreCase = true) }
@@ -149,12 +173,12 @@ val primaryColor = MaterialTheme.colorScheme.primary
                 },
                 navigationIcon = {
                     IconButton(onClick = onLogout) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Text("←", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 },
                 actions = {
                     IconButton(onClick = onLogout) {
-                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Logout", tint = Color(0xFFFFCDD2))
+                        Text("🚪", fontSize = 18.sp, color = Color(0xFFFFCDD2))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = primaryColor)
@@ -297,35 +321,92 @@ val primaryColor = MaterialTheme.colorScheme.primary
                 )
             }
 
-            // Row 1: Fees, Exams, Classwork, Homework
+            // Responsive 3x3 Action Grid (Auto-adjusts to all Android screen sizes)
             item {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    
-                    StudentModernActionTile(
-                        title = "Result",
-                        icon = "📊",
-                        badgeColor = Color(0xFFEFF6FF),
-                        onClick = { showResultDialog = true }
-                    )
-StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeModal = "FEES" })
-                    StudentModernActionTile("Exams", "📝", Color(0xFFE0F2FE), onClick = { activeModal = "EXAMS" })
-                    StudentModernActionTile("Classwork", "🖥️", Color(0xFFFEF3C7), onClick = { activeModal = "CLASSWORK" })
-                    StudentModernActionTile("Homework", "📖", Color(0xFFFFE4E6), onClick = { activeModal = "HOMEWORK" })
-                }
-            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StudentModernActionTile(
+                            title = "Result",
+                            icon = "📊",
+                            badgeColor = Color(0xFFEFF6FF),
+                            modifier = Modifier.weight(1f),
+                            onClick = { showResultDialog = true }
+                        )
+                        StudentModernActionTile(
+                            title = "Fees",
+                            icon = "💰",
+                            badgeColor = Color(0xFFDCFCE7),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "FEES" }
+                        )
+                        StudentModernActionTile(
+                            title = "Exams",
+                            icon = "📝",
+                            badgeColor = Color(0xFFE0F2FE),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "EXAMS" }
+                        )
+                    }
 
-            // Row 2: Live Class, Question Bank & Leave
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    StudentModernActionTile("Study Material", "📑", Color(0xFFE0E7FF), onClick = { activeModal = "QUESTION_BANK" })
-                    StudentModernActionTile("Live Class", "⏱️", Color(0xFFFFEDD5), onClick = { activeModal = "LIVE" })
-                    StudentModernActionTile("Leave", "➖", Color(0xFFFEF9C3), onClick = { activeModal = "LEAVE" })
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StudentModernActionTile(
+                            title = "Classwork",
+                            icon = "🖥️",
+                            badgeColor = Color(0xFFFEF3C7),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "CLASSWORK" }
+                        )
+                        StudentModernActionTile(
+                            title = "Homework",
+                            icon = "📖",
+                            badgeColor = Color(0xFFFFE4E6),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "HOMEWORK" }
+                        )
+                        StudentModernActionTile(
+                            title = "Study Material",
+                            icon = "📑",
+                            badgeColor = Color(0xFFE0E7FF),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "QUESTION_BANK" }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StudentModernActionTile(
+                            title = "Timetable",
+                            icon = "🗓️",
+                            badgeColor = Color(0xFFDBEAFE),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "TIMETABLE" }
+                        )
+                        StudentModernActionTile(
+                            title = "Live Class",
+                            icon = "⏱️",
+                            badgeColor = Color(0xFFFFEDD5),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "LIVE" }
+                        )
+                        StudentModernActionTile(
+                            title = "Leave",
+                            icon = "➖",
+                            badgeColor = Color(0xFFFEF9C3),
+                            modifier = Modifier.weight(1f),
+                            onClick = { activeModal = "LEAVE" }
+                        )
+                    }
                 }
             }
 
@@ -464,6 +545,7 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -520,14 +602,29 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text("Scheduled Examinations", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF1E293B))
-                    if (studentExams.isEmpty()) {
+                    if (studentExamDefs.isEmpty() && studentExams.isEmpty()) {
                         Text("No examinations currently scheduled for Class $studentClass.", color = Color.Gray, fontSize = 13.sp)
                     } else {
-                        LazyColumn(modifier = Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(studentExamDefs) { def ->
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC))
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Text(def.examName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1E293B))
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("Class: ${def.targetClass}  •  Session: ${def.academicYear}", fontSize = 12.sp, color = Color(0xFF64748B))
+                                        Text("Exam Date: ${def.examDate}", fontSize = 12.sp, color = primaryColor, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                             items(studentExams) { exam ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
@@ -565,6 +662,7 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -643,6 +741,7 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -720,6 +819,7 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -847,6 +947,7 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -931,30 +1032,45 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
             }
         }
 
-        if (activeModal == "ANNOUNCEMENTS") {
+
+
+        // 5B. CLASS TIMETABLE MODAL
+        if (activeModal == "TIMETABLE") {
+            var selectedDay by remember { mutableStateOf("Monday") }
+            val daySlots = studentTimetable.filter { it.dayOfWeek.equals(selectedDay, ignoreCase = true) }
             ModalBottomSheet(
                 onDismissRequest = { activeModal = null },
                 containerColor = Color.White,
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Announcements & Notices", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF1E293B))
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(studentAnnouncements) { ann ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
-                                shape = RoundedCornerShape(12.dp)
+                    Text("Class Timetable ($studentClass)", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF1E293B))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")) { d ->
+                            val sel = selectedDay == d
+                            Surface(
+                                onClick = { selectedDay = d },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) primaryColor else Color(0xFFF1F5F9)
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(ann.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1E293B))
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(ann.message, fontSize = 13.sp, color = Color(0xFF334155))
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text("📅 ${ann.date}", fontSize = 11.sp, color = Color.Gray)
+                                Text(d.take(3), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else Color(0xFF334155), modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                        }
+                    }
+                    if (daySlots.isEmpty()) {
+                        Text("No periods scheduled for $selectedDay.", color = Color.Gray, fontSize = 13.sp)
+                    } else {
+                        daySlots.forEach { slot ->
+                            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)), shape = RoundedCornerShape(12.dp)) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("Period ${slot.periodNo}: ${slot.subject}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F3D6E))
+                                    Text("⏰ ${slot.timeSlot}  •  👨‍🏫 ${slot.teacherName}", fontSize = 12.sp, color = Color(0xFF64748B))
                                 }
                             }
                         }
@@ -964,6 +1080,13 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                     }
                 }
             }
+        }
+
+        if (showLeaveStartPicker) {
+            ModernDatePickerDialog(currentDate = leaveStartDate, onDateSelected = { leaveStartDate = it }, onDismiss = { showLeaveStartPicker = false })
+        }
+        if (showLeaveEndPicker) {
+            ModernDatePickerDialog(currentDate = leaveEndDate, onDateSelected = { leaveEndDate = it }, onDismiss = { showLeaveEndPicker = false })
         }
 
         // 6. LEAVE REQUEST MODAL
@@ -979,28 +1102,38 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text("Apply for Leave", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF1E293B))
 
-                    OutlinedTextField(
-                        value = leaveStartDate,
-                        onValueChange = { leaveStartDate = it.uppercase() },
-                        label = { Text("From Date (DD/MM/YYYY)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = leaveEndDate,
-                        onValueChange = { leaveEndDate = it.uppercase() },
-                        label = { Text("To Date (DD/MM/YYYY)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            onClick = { showLeaveStartPicker = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text("From Date 📅", fontSize = 11.sp, color = Color.Gray)
+                                Text(leaveStartDate, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1E293B))
+                            }
+                        }
+                        Surface(
+                            onClick = { showLeaveEndPicker = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text("To Date 📅", fontSize = 11.sp, color = Color.Gray)
+                                Text(leaveEndDate, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1E293B))
+                            }
+                        }
+                    }
 
                     OutlinedTextField(
                         value = leaveReason,
@@ -1079,84 +1212,62 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
     }
 
     // ================= STUDENT RESULT / MARKSHEET DIALOG =================
+    val approvedResults by database.examDao().getStudentApprovedResultsFlow(schoolCode, studentId).collectAsState(initial = emptyList())
     if (showResultDialog) {
+        val compMarksByResult = remember { mutableStateMapOf<Long, Int>() }
+        LaunchedEffect(approvedResults) {
+            val dao = database.examDao()
+            approvedResults.forEach { r ->
+                compMarksByResult[r.id] = dao.getExamResultComponents(r.id).sumOf { it.obtainedMarks }
+            }
+        }
+        val groupedByExam = approvedResults.groupBy { "${it.examName} (${it.academicYear})" }
         AlertDialog(
             onDismissRequest = { showResultDialog = false },
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("📊", fontSize = 22.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Exam Results", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                }
-            },
+            containerColor = Color.White,
+            title = { Text("Published Exam Results", fontWeight = FontWeight.Bold, color = Color(0xFF0F3D6E)) },
             text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Official Academic Scorecard",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Term Examination", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFDCFCE7)
-                                ) {
-                                    Text(
-                                        "PASSED",
-                                        color = Color(0xFF15803D),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Divider(color = Color(0xFFCBD5E1), thickness = 0.5.dp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Mathematics", fontSize = 13.sp, color = Color(0xFF334155))
-                                Text("92 / 100", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("English", fontSize = 13.sp, color = Color(0xFF334155))
-                                Text("85 / 100", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Science", fontSize = 13.sp, color = Color(0xFF334155))
-                                Text("88 / 100", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFE0E7FF),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Overall Percentage", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E40AF))
-                                    Text("88.3% (Grade A+)", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E40AF))
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (groupedByExam.isEmpty()) {
+                        Text("No approved marksheets published yet for $studentName.", fontSize = 13.sp, color = Color(0xFF64748B))
+                    } else {
+                        groupedByExam.forEach { (examLabel, subjects) ->
+                            val grandFull = subjects.sumOf { it.fullMarks }
+                            val grandObt = subjects.sumOf { it.obtainedMarks + (compMarksByResult[it.id] ?: 0) }
+                            val pct = if (grandFull > 0) (grandObt.toDouble() / grandFull * 100.0) else 0.0
+                            val passed = subjects.all { (it.obtainedMarks + (compMarksByResult[it.id] ?: 0)) >= it.fullMarks * 0.35 }
+
+                            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFF8FAFC), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(examLabel, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F3D6E))
+                                    subjects.forEach { r ->
+                                        val subObt = r.obtainedMarks + (compMarksByResult[r.id] ?: 0)
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(r.subjectName, fontSize = 12.5.sp, color = Color(0xFF334155))
+                                            Text("$subObt / ${r.fullMarks} (${r.grade})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        }
+                                    }
+                                    Surface(shape = RoundedCornerShape(8.dp), color = if (passed) Color(0xFFDCFCE7) else Color(0xFFFEE2E2), modifier = Modifier.fillMaxWidth()) {
+                                        Row(modifier = Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Total: $grandObt / $grandFull", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text("${com.school.manage.core.utils.FeeCalculator.formatMoney(pct)}% • ${if (passed) "PASSED" else "FAILED"}", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = if (passed) Color(0xFF16A34A) else Color(0xFFDC2626))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val st = student ?: return@Button
+                                            scope.launch {
+                                                val dao = database.examDao()
+                                                val compMap = subjects.associate { it.id to dao.getExamResultComponents(it.id) }
+                                                com.school.manage.core.utils.generateAndOpenMarksheetPdf(school, st, subjects.first().examName, subjects, compMap)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F3D6E)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("📄 Download Official Report Card PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
                                 }
                             }
                         }
@@ -1164,17 +1275,12 @@ StudentModernActionTile("Fees", "💰", Color(0xFFDCFCE7), onClick = { activeMod
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = { showResultDialog = false },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E40AF))
-                ) {
+                Button(onClick = { showResultDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E40AF))) {
                     Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
-
 }
 
 @Composable
@@ -1182,31 +1288,44 @@ fun StudentModernActionTile(
     title: String,
     icon: String,
     badgeColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clickable { onClick() }
-            .padding(4.dp)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        shadowElevation = 1.dp,
+        modifier = modifier
     ) {
-        Box(
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .size(62.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(badgeColor),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 4.dp)
         ) {
-            Text(icon, fontSize = 28.sp)
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(icon, fontSize = 24.sp)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = title,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.5.sp,
+                color = Color(0xFF334155),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            title,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.sp,
-            color = Color(0xFF334155),
-            textAlign = TextAlign.Center
-        )
     }
 }
 
@@ -1222,14 +1341,17 @@ fun AttendancePill(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(color)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            "$label $count",
+            text = "$label $count",
             color = textColor,
             fontWeight = FontWeight.Bold,
-            fontSize = 12.sp
+            fontSize = 11.5.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -1248,7 +1370,4 @@ fun StatBox(label: String, value: String, bgColor: Color, textColor: Color) {
             Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = textColor)
         }
     }
-
-    
-
 }

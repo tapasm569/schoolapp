@@ -21,6 +21,9 @@ interface StudentDao {
     @Query("SELECT * FROM students WHERE schoolCode = :schoolCode AND phone = :phone LIMIT 1")
     suspend fun loginStudent(schoolCode: String, phone: String): StudentEntity?
 
+    @Query("SELECT * FROM students WHERE schoolCode = :schoolCode AND phone = :phone ORDER BY id ASC")
+    suspend fun loginStudentsByPhone(schoolCode: String, phone: String): List<StudentEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStudent(student: StudentEntity): Long
 

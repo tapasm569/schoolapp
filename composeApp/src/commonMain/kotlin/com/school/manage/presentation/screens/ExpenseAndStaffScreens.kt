@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,8 +23,8 @@ import com.school.manage.core.database.entity.ExpenseEntity
 import com.school.manage.core.database.entity.StaffEntity
 import com.school.manage.core.firebase.FirestoreSyncService
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
+import com.school.manage.core.utils.getSystemCurrentDate
 import com.school.manage.core.utils.ProfileAvatar
 import com.school.manage.core.utils.ContactQuickActions
 import com.school.manage.core.utils.rememberPhotoPickerLauncher
@@ -47,7 +46,7 @@ fun AddStaffScreen(
     var name by remember { mutableStateOf("") }
     var photoBase64 by remember { mutableStateOf("") }
     val pickStaffPhoto = rememberPhotoPickerLauncher { photoBase64 = it }
-    var startDate by remember { mutableStateOf("02/10/2026") }
+    var startDate by remember { mutableStateOf(getSystemCurrentDate().formatted) }
     var showStartDatePicker by remember { mutableStateOf(false) }
 
     var gender by remember { mutableStateOf("Male") }
@@ -160,7 +159,6 @@ fun AddStaffScreen(
             item {
                 Column {
                     Text("Staff Information", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.textPrimary)
-                    Text("Enter staff personal details here.", fontSize = 12.sp, color = colors.textSecondary)
                 }
             }
 
@@ -232,7 +230,6 @@ fun AddStaffScreen(
             item {
                 Column {
                     Text("Contact Information", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.textPrimary)
-                    Text("Enter contact details here.", fontSize = 12.sp, color = colors.textSecondary)
                 }
             }
 
@@ -244,7 +241,6 @@ fun AddStaffScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Staff Category", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.textPrimary)
-                    Text("Select whether this employee is a teacher or non-teaching support staff.", fontSize = 12.sp, color = colors.textSecondary)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -340,7 +336,6 @@ fun AddStaffScreen(
             item {
                 Column {
                     Text(if (staffCategory == "Teaching") "Qualification And Salary" else "Designation, Shift & Salary", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.textPrimary)
-                    Text("Enter Qualification details here.", fontSize = 12.sp, color = colors.textSecondary)
                 }
             }
 
@@ -714,7 +709,7 @@ fun StaffScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Tap photo to upload / change picture",
+                                text = "Change photo",
                                 fontSize = 11.sp,
                                 color = colors.brandPrimary,
                                 fontWeight = FontWeight.SemiBold,
@@ -962,11 +957,6 @@ fun ExpenseScreen(
                                         fontSize = 13.sp,
                                         fontWeight = if (selectedExpenseDate.isNotEmpty()) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selectedExpenseDate.isNotEmpty()) colors.brandPrimary else colors.textSecondary
-                                    )
-                                    Text(
-                                        text = "Tap calendar to choose the date for this expense",
-                                        fontSize = 10.sp,
-                                        color = colors.textSecondary
                                     )
                                 }
                                 Text("📅", fontSize = 20.sp)
