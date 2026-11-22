@@ -80,7 +80,7 @@ fun DashboardScreen(
             val parts = student.admissionDate.split("/")
             val admMonth = parts.getOrNull(1)?.toIntOrNull()?.minus(1) ?: dashSysDate.monthIndex
             val admYear = parts.getOrNull(2)?.toIntOrNull() ?: dashSysDate.year
-            val elapsedMonths = maxOf(1, (dashSysDate.year - admYear) * 12 + (dashSysDate.monthIndex - admMonth) + 1)
+            val elapsedMonths = if (admYear < dashSysDate.year) maxOf(1, dashSysDate.monthIndex + 1) else maxOf(1, dashSysDate.monthIndex - admMonth + 1)
             val expected = (student.monthlyFee * elapsedMonths) + student.admissionFee
             val due = maxOf(0.0, expected - paid)
             if (due > 0.0) {
