@@ -12,7 +12,6 @@ import com.school.manage.core.utils.rememberCsvFilePickerLauncher
 import com.school.manage.core.utils.ProfileAvatar
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.school.manage.core.utils.SchoolBackupManager
 
@@ -20,6 +19,7 @@ import com.school.manage.core.utils.SchoolBackupManager
 import com.school.manage.presentation.components.StylishAttendanceSummaryCard
 import com.school.manage.core.firebase.FirestoreSyncService
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -41,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.school.manage.core.database.AppDatabase
 import com.school.manage.core.database.entity.BatchEntity
+import com.school.manage.core.database.entity.AttendanceEntity
 import com.school.manage.presentation.theme.LocalSchoolColors
 import com.school.manage.presentation.theme.LocalThemeToggle
 import kotlin.math.abs
@@ -62,7 +63,8 @@ fun DashboardScreen(
     schoolCode: String,
     schoolName: String,
     onNavigate: (String) -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onSchoolCodeChanged: (String) -> Unit = {}
 ) {
     // Financial Dues & Payroll Calculations for Dashboard Cards
     val allStudentsList by database.studentDao().getStudentsBySchool(schoolCode).collectAsState(initial = emptyList())
@@ -72,15 +74,21 @@ fun DashboardScreen(
     val dashSysDate = remember { getSystemCurrentDate() }
     val dashCurrentMonthKey = "${(dashSysDate.monthIndex + 1).toString().padStart(2, '0')}/${dashSysDate.year}"
 
-    val (totalStudentDues, dueStudentsCount) = remember(allStudentsList, allSchoolFeeRecords, dashSysDate) {
+    val paidByStudentId = remember(allSchoolFeeRecords) {
+        allSchoolFeeRecords.groupBy { it.studentId }.mapValues { (_, recs) ->
+            recs.sumOf { it.amountPaid }
+        }
+    }
+
+    val (totalStudentDues, dueStudentsCount) = remember(allStudentsList, paidByStudentId, dashSysDate) {
         var duesSum = 0.0
         var count = 0
         allStudentsList.forEach { student ->
-            val paid = allSchoolFeeRecords.filter { it.studentId == student.id }.sumOf { it.amountPaid }
+            val paid = paidByStudentId[student.id] ?: 0.0
             val parts = student.admissionDate.split("/")
             val admMonth = parts.getOrNull(1)?.toIntOrNull()?.minus(1) ?: dashSysDate.monthIndex
             val admYear = parts.getOrNull(2)?.toIntOrNull() ?: dashSysDate.year
-            val elapsedMonths = if (admYear < dashSysDate.year) maxOf(1, dashSysDate.monthIndex + 1) else maxOf(1, dashSysDate.monthIndex - admMonth + 1)
+            val elapsedMonths = maxOf(1, (dashSysDate.year - admYear) * 12 + (dashSysDate.monthIndex - admMonth) + 1)
             val expected = (student.monthlyFee * elapsedMonths) + student.admissionFee
             val due = maxOf(0.0, expected - paid)
             if (due > 0.0) {
@@ -92,13 +100,14 @@ fun DashboardScreen(
     }
 
     val (totalUnpaidSalaries, unpaidTeachersCount) = remember(allStaffList, allExpensesList, dashCurrentMonthKey) {
+        val monthSalaryExpenses = allExpensesList.filter { exp ->
+            exp.category.equals("Salary", ignoreCase = true) && exp.date.contains(dashCurrentMonthKey)
+        }
         var unpaidSum = 0.0
         var count = 0
         allStaffList.forEach { staff ->
-            val isPaid = allExpensesList.any { exp ->
-                exp.category.equals("Salary", ignoreCase = true) &&
-                exp.title.contains(staff.name, ignoreCase = true) &&
-                exp.date.contains(dashCurrentMonthKey)
+            val isPaid = monthSalaryExpenses.any { exp ->
+                exp.title.contains(staff.name, ignoreCase = true)
             }
             if (!isPaid) {
                 unpaidSum += staff.salary
@@ -117,18 +126,16 @@ fun DashboardScreen(
             try {
                 val cloudSession: String? = syncService.getActiveSession(schoolCode)
                 if (!cloudSession.isNullOrBlank()) {
-                    if (cloudSession is String) currentBatchSession = cloudSession
+                    currentBatchSession = cloudSession
                 }
             } catch (_: Exception) {}
         }
-        // Automatically ensure all local teachers/staff are pushed to cloud
-        kotlinx.coroutines.delay(1000)
+        // Push local staff once after initial sync settles
+        kotlinx.coroutines.delay(1200)
         try {
-            val localStaff = database.staffDao().getStaffBySchool(schoolCode)
-            localStaff.collect { list ->
-                list.forEach { staffMember ->
-                    syncService.pushStaff(schoolCode, staffMember)
-                }
+            val initialStaff = database.staffDao().getStaffBySchool(schoolCode).first()
+            initialStaff.forEach { staffMember ->
+                syncService.pushStaff(schoolCode, staffMember)
             }
         } catch (_: Exception) {}
     }
@@ -200,20 +207,88 @@ fun DashboardScreen(
         }
     }
 
+    var attendanceViewMode by remember { mutableStateOf("DAY") } // "DAY" or "MONTH"
+
     fun normalizeDateStr(raw: String): String {
         val p = raw.trim().split("/")
         return if (p.size == 3) "${p[0].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[2]}" else raw.trim()
     }
 
-    val activeAttendanceRecords = remember(selectedAttendanceDate, attendanceList) {
+    fun isSundayDate(dateStr: String): Boolean {
+        val p = normalizeDateStr(dateStr).split("/")
+        if (p.size != 3) return false
+        val d = p[0].toIntOrNull() ?: return false
+        val m = p[1].toIntOrNull() ?: return false
+        val yOrig = p[2].toIntOrNull() ?: return false
+        if (m !in 1..12 || d !in 1..31) return false
+        val t = intArrayOf(0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4)
+        val y = if (m < 3) yOrig - 1 else yOrig
+        val dow = (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7
+        return dow == 0
+    }
+
+    fun daysInCalendarMonth(month: Int, year: Int): Int = when (month) {
+        2 -> if ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+    }
+
+    fun countSundaysInMonth(month: Int, year: Int): Int {
+        val maxDay = daysInCalendarMonth(month, year)
+        var sundays = 0
+        val mStr = month.toString().padStart(2, '0')
+        for (d in 1..maxDay) {
+            if (isSundayDate("${d.toString().padStart(2, '0')}/$mStr/$year")) sundays++
+        }
+        return sundays
+    }
+
+    val attDateParts = remember(selectedAttendanceDate) {
+        normalizeDateStr(selectedAttendanceDate).split("/")
+    }
+    val attMonthNum = attDateParts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 12) ?: (today.monthIndex + 1)
+    val attYearNum = attDateParts.getOrNull(2)?.toIntOrNull() ?: today.year
+    val attMonthStr = attMonthNum.toString().padStart(2, '0')
+    val attMonthLabel = "${monthsList.getOrElse(attMonthNum - 1) { "Jan" }} $attYearNum"
+
+    val isSelectedDaySunday = remember(selectedAttendanceDate) {
+        isSundayDate(selectedAttendanceDate)
+    }
+
+    val manualClosedRecordForDay = remember(selectedAttendanceDate, attendanceList) {
         val targetNorm = normalizeDateStr(selectedAttendanceDate)
-        attendanceList.filter { it.userType == "STUDENT" && normalizeDateStr(it.date) == targetNorm }
+        attendanceList.lastOrNull {
+            it.userType == "SCHOOL_CLOSED" && normalizeDateStr(it.date) == targetNorm
+        }
+    }
+    val isManualDayClosed = manualClosedRecordForDay?.status == "CLOSED"
+    val isDayClosed = isSelectedDaySunday || isManualDayClosed
+
+    val monthClosedDaysCount = remember(attMonthNum, attYearNum, attendanceList) {
+        val suffix = "/$attMonthStr/$attYearNum"
+        val sundays = countSundaysInMonth(attMonthNum, attYearNum)
+        val latestByDate = attendanceList
+            .filter { it.userType == "SCHOOL_CLOSED" && normalizeDateStr(it.date).endsWith(suffix) }
+            .groupBy { normalizeDateStr(it.date) }
+            .mapValues { (_, list) -> list.lastOrNull()?.status == "CLOSED" }
+        val extraClosed = latestByDate.count { (dateKey, closed) -> closed && !isSundayDate(dateKey) }
+        sundays + extraClosed
+    }
+
+    val activeAttendanceRecords = remember(selectedAttendanceDate, attendanceViewMode, attMonthStr, attYearNum, attendanceList) {
+        if (attendanceViewMode == "MONTH") {
+            val suffix = "/$attMonthStr/$attYearNum"
+            attendanceList.filter { it.userType == "STUDENT" && normalizeDateStr(it.date).endsWith(suffix) }
+        } else {
+            val targetNorm = normalizeDateStr(selectedAttendanceDate)
+            attendanceList.filter { it.userType == "STUDENT" && normalizeDateStr(it.date) == targetNorm }
+        }
     }
 
     val presentCount = activeAttendanceRecords.count { it.status == "PRESENT" }
     val absentCount = activeAttendanceRecords.count { it.status == "ABSENT" }
     val leaveCount = activeAttendanceRecords.count { it.status == "LEAVE" }
-    val holidayCount = activeAttendanceRecords.count { it.status == "HOLIDAY" }
+    val closedCount = if (attendanceViewMode == "MONTH") monthClosedDaysCount else if (isDayClosed) 1 else 0
 
     val studentTotalMarked = presentCount + absentCount + leaveCount
     val studentPct = if (studentTotalMarked > 0) (presentCount * 100 / studentTotalMarked) else 0
@@ -230,18 +305,24 @@ fun DashboardScreen(
     val hasAnyFeeConfigured = remember(batches) {
         batches.any { it.defaultMonthlyTuition > 0.0 || it.feeTemplateRaw.isNotBlank() }
     }
+    var step1AutoRedirected by rememberSaveable(schoolCode) { mutableStateOf(false) }
     LaunchedEffect(schoolCode, batches.size, hasAnyFeeConfigured, allStaffList.size) {
-        kotlinx.coroutines.delay(350)
+        if (schoolCode.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(500)
+        val dbBatches = database.batchDao().getBatchesBySchool(schoolCode).first()
+        val dbStaff = database.staffDao().getStaffBySchool(schoolCode).first()
         val schoolEntity = database.schoolDao().getSchoolByCode(schoolCode)
+        val dbFeeConfigured = dbBatches.any { it.defaultMonthlyTuition > 0.0 || it.feeTemplateRaw.isNotBlank() }
+
         if (!showManageSubjectsDialog && !showSetAdmissionFeeDialog) {
-            if (batches.isEmpty()) {
-                // Step 1: Redirect to Classes list so admin can add all classes
-                onNavigate("batch_list")
-            } else if (schoolEntity?.masterSubjects.isNullOrBlank()) {
-                // Step 2: Classes exist, now confirm/save school subjects
+            if (dbBatches.isEmpty()) {
+                if (!step1AutoRedirected) {
+                    step1AutoRedirected = true
+                    onNavigate("batch_list")
+                }
+            } else if (schoolEntity == null || schoolEntity.masterSubjects.isBlank()) {
                 showManageSubjectsDialog = true
-            } else if (!hasAnyFeeConfigured && allStaffList.isEmpty()) {
-                // Step 3: Configure Admission & Tuition Fee policy (only during initial setup before staff is added)
+            } else if (!dbFeeConfigured && dbStaff.isEmpty()) {
                 showSetAdmissionFeeDialog = true
             }
         }
@@ -251,6 +332,8 @@ fun DashboardScreen(
     // Navigation Drawer / Hamburger Menu State
     var showHamburgerMenu by remember { mutableStateOf(false) }
     var showSchoolProfileSheet by remember { mutableStateOf(false) }
+    var showChangeCodeDialog by remember { mutableStateOf(false) }
+    var newSchoolCodeInput by remember { mutableStateOf(schoolCode) }
     var showBatchSessionDialog by remember { mutableStateOf(false) }
     var showResetPasswordDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -364,7 +447,7 @@ var newAdminPassword by remember { mutableStateOf("") }
                                 Text("ⓘ", fontSize = 12.sp, color = colors.brandPrimary, fontWeight = FontWeight.Bold)
                             }
                             Text(
-                                text = "Code: $schoolCode • Tap for profile",
+                                text = "Code: $schoolCode",
                                 fontSize = 11.sp,
                                 color = colors.textSecondary
                             )
@@ -432,6 +515,30 @@ var newAdminPassword by remember { mutableStateOf("") }
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        fun toggleSchoolClosedForSelectedDay() {
+                            if (attendanceViewMode != "DAY" || isSelectedDaySunday) return
+                            val targetNorm = normalizeDateStr(selectedAttendanceDate)
+                            val nextStatus = if (isManualDayClosed) "OPEN" else "CLOSED"
+                            scope.launch {
+                                val entity = AttendanceEntity(
+                                    id = manualClosedRecordForDay?.id ?: 0L,
+                                    schoolCode = schoolCode,
+                                    studentId = 0L,
+                                    studentName = "School Closed",
+                                    gradeClass = "ALL",
+                                    staffId = 0L,
+                                    userType = "SCHOOL_CLOSED",
+                                    date = targetNorm,
+                                    status = nextStatus
+                                )
+                                val savedId = database.attendanceDao().markAttendance(entity)
+                                val finalEntity = if (savedId > 0L) entity.copy(id = savedId) else entity
+                                try {
+                                    FirestoreSyncService(database).pushAttendance(schoolCode, finalEntity)
+                                } catch (_: Exception) {}
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -440,63 +547,149 @@ var newAdminPassword by remember { mutableStateOf("") }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Attendance Summary", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = colors.brandPrimary)
                                 Text(
-                                    text = if (normalizeDateStr(selectedAttendanceDate) == normalizeDateStr(today.formatted))
+                                    text = if (attendanceViewMode == "MONTH") {
+                                        "Month: $attMonthLabel • $monthClosedDaysCount Closed"
+                                    } else if (isDayClosed) {
+                                        if (isSelectedDaySunday) "$selectedAttendanceDate • School Closed (Sunday)"
+                                        else "$selectedAttendanceDate • School Closed"
+                                    } else if (normalizeDateStr(selectedAttendanceDate) == normalizeDateStr(today.formatted)) {
                                         "Today: ${today.formatted}"
-                                    else
-                                        "Selected Date: $selectedAttendanceDate",
+                                    } else {
+                                        "Date: $selectedAttendanceDate"
+                                    },
                                     fontSize = 11.sp,
-                                    color = colors.textSecondary,
+                                    color = if (attendanceViewMode == "DAY" && isDayClosed) Color(0xFF2563EB) else colors.textSecondary,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (normalizeDateStr(selectedAttendanceDate) != normalizeDateStr(today.formatted)) {
-                                    Surface(
-                                        onClick = { selectedAttendanceDate = today.formatted },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = colors.brandPrimary.copy(alpha = 0.12f)
-                                    ) {
-                                        Text(
-                                            text = "Today",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.brandPrimary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { showAttendanceCalendar = true },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = colors.bgCardHover,
-                                    border = BorderStroke(1.dp, colors.brandPrimary.copy(alpha = 0.5f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text("📅", fontSize = 14.sp)
-                                        Text(
-                                            text = selectedAttendanceDate,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.brandPrimary
-                                        )
+                            // Day / Month Mode Toggle
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.bgCardHover,
+                                border = BorderStroke(1.dp, colors.borderCard)
+                            ) {
+                                Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    listOf("DAY" to "Day", "MONTH" to "Month").forEach { (modeKey, modeLabel) ->
+                                        val isModeSel = attendanceViewMode == modeKey
+                                        Surface(
+                                            onClick = {
+                                                attendanceViewMode = modeKey
+                                                selectedStatusFilter = "ALL"
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isModeSel) colors.brandPrimary else Color.Transparent
+                                        ) {
+                                            Text(
+                                                text = modeLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isModeSel) Color.White else colors.textSecondary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "⇄ Swipe left/right for All Classes & Class-Wise Attendance",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textSecondary
-                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (attendanceViewMode == "MONTH") {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        onClick = {
+                                            val prevM = if (attMonthNum == 1) 12 else attMonthNum - 1
+                                            val prevY = if (attMonthNum == 1) attYearNum - 1 else attYearNum
+                                            selectedAttendanceDate = "01/${prevM.toString().padStart(2, '0')}/$prevY"
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = colors.bgCardHover,
+                                        border = BorderStroke(1.dp, colors.borderCard)
+                                    ) {
+                                        Text("◀", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.brandPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    }
+                                    Text(attMonthLabel, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                                    Surface(
+                                        onClick = {
+                                            val nextM = if (attMonthNum == 12) 1 else attMonthNum + 1
+                                            val nextY = if (attMonthNum == 12) attYearNum + 1 else attYearNum
+                                            selectedAttendanceDate = "01/${nextM.toString().padStart(2, '0')}/$nextY"
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = colors.bgCardHover,
+                                        border = BorderStroke(1.dp, colors.borderCard)
+                                    ) {
+                                        Text("▶", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.brandPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                    }
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (normalizeDateStr(selectedAttendanceDate) != normalizeDateStr(today.formatted)) {
+                                        Surface(
+                                            onClick = { selectedAttendanceDate = today.formatted },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = colors.brandPrimary.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = "Today",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.brandPrimary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { showAttendanceCalendar = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = colors.bgCardHover,
+                                        border = BorderStroke(1.dp, colors.brandPrimary.copy(alpha = 0.5f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text("📅", fontSize = 13.sp)
+                                            Text(
+                                                text = selectedAttendanceDate,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.brandPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (attendanceViewMode == "DAY") {
+                                Surface(
+                                    onClick = { toggleSchoolClosedForSelectedDay() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDayClosed) Color(0xFF2563EB) else colors.bgCardHover,
+                                    border = BorderStroke(1.dp, if (isDayClosed) Color(0xFF2563EB) else colors.borderCard)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isSelectedDaySunday -> "Closed (Sun)"
+                                            isManualDayClosed -> "School Closed ✓"
+                                            else -> "Mark Closed"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDayClosed) Color.White else colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
 
                         val classNamesList = remember(batches, students) {
@@ -553,11 +746,15 @@ var newAdminPassword by remember { mutableStateOf("") }
                                             presentCount = presentCount,
                                             absentCount = absentCount,
                                             leaveCount = leaveCount,
-                                            holidayCount = holidayCount,
-                                            selectedFilter = if (isAllSelected) selectedStatusFilter else "ALL",
+                                            holidayCount = closedCount,
+                                            selectedFilter = if (attendanceViewMode == "DAY" && isDayClosed) "CLOSED" else if (isAllSelected) selectedStatusFilter else "ALL",
                                             onFilterSelected = { status ->
-                                                selectedClassAttendanceFilter = "ALL"
-                                                selectedStatusFilter = if (selectedStatusFilter == status && isAllSelected) "ALL" else status
+                                                if (status == "CLOSED") {
+                                                    if (attendanceViewMode == "DAY") toggleSchoolClosedForSelectedDay()
+                                                } else {
+                                                    selectedClassAttendanceFilter = "ALL"
+                                                    selectedStatusFilter = if (selectedStatusFilter == status && isAllSelected) "ALL" else status
+                                                }
                                             }
                                         )
                                     }
@@ -565,14 +762,14 @@ var newAdminPassword by remember { mutableStateOf("") }
                             }
 
                             // Subsequent Tiles: Individual Class-Wise Summary Tiles
-                            items(classNamesList) { cName ->
+                            items(classNamesList, key = { it }) { cName ->
                                 val isClassSelected = selectedClassAttendanceFilter.equals(cName, ignoreCase = true)
                                 val classStudentsCount = students.count { it.gradeClass.equals(cName, ignoreCase = true) }
                                 val classRecords = activeAttendanceRecords.filter { it.gradeClass.equals(cName, ignoreCase = true) }
                                 val cPresent = classRecords.count { it.status == "PRESENT" }
                                 val cAbsent = classRecords.count { it.status == "ABSENT" }
                                 val cLeave = classRecords.count { it.status == "LEAVE" }
-                                val cHoliday = classRecords.count { it.status == "HOLIDAY" }
+                                val cClosed = closedCount
                                 val cTotalMarked = cPresent + cAbsent + cLeave
                                 val cPct = if (cTotalMarked > 0) (cPresent * 100 / cTotalMarked) else 0
 
@@ -616,11 +813,15 @@ var newAdminPassword by remember { mutableStateOf("") }
                                             presentCount = cPresent,
                                             absentCount = cAbsent,
                                             leaveCount = cLeave,
-                                            holidayCount = cHoliday,
-                                            selectedFilter = if (isClassSelected) selectedStatusFilter else "ALL",
+                                            holidayCount = cClosed,
+                                            selectedFilter = if (attendanceViewMode == "DAY" && isDayClosed) "CLOSED" else if (isClassSelected) selectedStatusFilter else "ALL",
                                             onFilterSelected = { status ->
-                                                selectedClassAttendanceFilter = cName
-                                                selectedStatusFilter = if (selectedStatusFilter == status && isClassSelected) "ALL" else status
+                                                if (status == "CLOSED") {
+                                                    if (attendanceViewMode == "DAY") toggleSchoolClosedForSelectedDay()
+                                                } else {
+                                                    selectedClassAttendanceFilter = cName
+                                                    selectedStatusFilter = if (selectedStatusFilter == status && isClassSelected) "ALL" else status
+                                                }
                                             }
                                         )
                                     }
@@ -824,7 +1025,7 @@ var newAdminPassword by remember { mutableStateOf("") }
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            items((1..daysInMonth).toList()) { day ->
+                            items((1..daysInMonth).toList(), key = { it }) { day ->
                                 val dStr = if (day < 10) "0" + day else day.toString()
                                 val dayDateStr = dStr + "/" + monthNumberStr + "/" + selectedYear
                                 val altDateStr = day.toString() + "/" + monthNumberStr + "/" + selectedYear
@@ -954,20 +1155,12 @@ var newAdminPassword by remember { mutableStateOf("") }
             ModalBottomSheet(
                 onDismissRequest = { showAddNewBottomSheet = false },
                 containerColor = colors.bgCard,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                dragHandle = {
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 12.dp)
-                            .size(width = 44.dp, height = 5.dp)
-                            .clip(CircleShape)
-                            .background(colors.borderCard)
-                    )
-                }
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 30.dp)
                 ) {
@@ -1261,17 +1454,6 @@ AddNewOptionItem(
                         }
                     )
 
-                    // Option 4: Help & Support
-                    HamburgerOptionItem(
-                        icon = "💬",
-                        title = "Help & Support",
-                        subtitle = "Guides, FAQs, and assistance",
-                        onClick = {
-                            showHamburgerMenu = false
-                            showHelpDialog = true
-                        }
-                    )
-
                     HorizontalDivider(color = colors.borderCard, modifier = Modifier.padding(vertical = 4.dp))
 
                     // Option 5: Log Out
@@ -1385,6 +1567,34 @@ AddNewOptionItem(
 
                     // Profile Details Cards
                     ProfileDetailRow(label = "School Name", value = schoolName.ifEmpty { "N/A" }, icon = "🏛️")
+                    ProfileDetailRow(label = "School Code", value = schoolCode, icon = "🔑")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                newSchoolCodeInput = schoolCode
+                                showChangeCodeDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("✏️ Edit Code", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = {
+                                showSchoolProfileSheet = false
+                                showResetPasswordDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("🔑 Reset Pass", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
                     ProfileDetailRow(label = "Staff Count", value = "${staffList.size} Active Members", icon = "👨‍🏫")
                     ProfileDetailRow(label = "Students Count", value = "${students.size} Enrolled", icon = "🎒")
                     ProfileDetailRow(label = "Academic Session", value = "$currentBatchSession (Jan – Dec)", icon = "🗓️")
@@ -1427,14 +1637,7 @@ AddNewOptionItem(
                     }
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            "The academic session runs from January to December (12 Months). Select or enter the active session year for admissions, tuition dues, and attendance.",
-                            fontSize = 12.sp,
-                            color = colors.textSecondary,
-                            lineHeight = 16.sp
-                        )
-
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         // Quick Select Year Chips
                         Text("QUICK SELECT YEAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary, letterSpacing = 0.5.sp)
                         Row(
@@ -1477,27 +1680,6 @@ AddNewOptionItem(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Jan - Dec Cycle Info Banner
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFEFF6FF),
-                            border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("💡", fontSize = 16.sp)
-                                Text(
-                                    "Cycle: Jan $selectedSessionYear – Dec $selectedSessionYear. Fees and student dues calculate across these 12 months.",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF1D4ED8),
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
                     }
                 },
                 confirmButton = {
@@ -1527,7 +1709,62 @@ AddNewOptionItem(
             )
         }
 
-        // ================= 4. RESET PASSWORD DIALOG =================
+        // ================= 4. RESET PASSWORD & CHANGE CODE DIALOGS =================
+        if (showChangeCodeDialog) {
+            AlertDialog(
+                onDismissRequest = { showChangeCodeDialog = false },
+                title = { Text("Change School Code", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Current Code: $schoolCode", fontSize = 12.sp, color = colors.textSecondary)
+                        OutlinedTextField(
+                            value = newSchoolCodeInput,
+                            onValueChange = { newSchoolCodeInput = it.uppercase() },
+                            label = { Text("New School Code") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val trimmed = newSchoolCodeInput.trim().uppercase()
+                        if (trimmed.isNotEmpty() && trimmed != schoolCode) {
+                            scope.launch {
+                                val current = database.schoolDao().getSchoolByCode(schoolCode)
+                                    ?: com.school.manage.core.database.entity.SchoolEntity(
+                                        schoolCode = schoolCode,
+                                        schoolName = schoolName.ifBlank { schoolName.ifBlank { "School Portal" } },
+                                        password = "India360@",
+                                        phone = ""
+                                    )
+                                val updated = current.copy(schoolCode = trimmed)
+                                database.schoolDao().deleteBySchoolCode(schoolCode)
+                                database.schoolDao().insertSchool(updated)
+                                database.schoolDao().migrateAllSchoolData(schoolCode, trimmed)
+                                schoolRecord = updated
+                                val sync = FirestoreSyncService(database)
+                                sync.saveSchoolToCloud(updated)
+                                sync.startSync(trimmed)
+                                onSchoolCodeChanged(trimmed)
+                                showChangeCodeDialog = false
+                                showSchoolProfileSheet = false
+                            }
+                        } else {
+                            showChangeCodeDialog = false
+                        }
+                    }) {
+                        Text("Save & Update")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showChangeCodeDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         if (showResetPasswordDialog) {
             AlertDialog(
                 onDismissRequest = {
@@ -1542,7 +1779,7 @@ AddNewOptionItem(
                         OutlinedTextField(
                             value = newAdminPassword,
                             onValueChange = { newAdminPassword = it },
-                            label = { Text("New Password") },
+                            label = { Text("New Password (min 4 chars)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1553,11 +1790,20 @@ AddNewOptionItem(
                 },
                 confirmButton = {
                     Button(onClick = {
-                        if (newAdminPassword.length >= 4 && schoolRecord != null) {
+                        if (newAdminPassword.trim().length >= 4) {
                             scope.launch {
-                                val updated = schoolRecord!!.copy(password = newAdminPassword.trim())
+                                val base = schoolRecord ?: database.schoolDao().getSchoolByCode(schoolCode)
+                                    ?: com.school.manage.core.database.entity.SchoolEntity(
+                                        schoolCode = schoolCode,
+                                        schoolName = schoolName.ifBlank { schoolName.ifBlank { "School Portal" } },
+                                        password = newAdminPassword.trim(),
+                                        phone = ""
+                                    )
+                                val updated = base.copy(password = newAdminPassword.trim())
                                 database.schoolDao().insertSchool(updated)
-                                passwordChangeSuccessMsg = "✓ Password updated successfully!"
+                                schoolRecord = updated
+                                FirestoreSyncService(database).saveSchoolToCloud(updated)
+                                passwordChangeSuccessMsg = "✓ Password updated & synced to cloud!"
                             }
                         }
                     }) {
@@ -1571,28 +1817,6 @@ AddNewOptionItem(
                         passwordChangeSuccessMsg = ""
                     }) {
                         Text("Close")
-                    }
-                }
-            )
-        }
-
-        // ================= 5. HELP & SUPPORT DIALOG =================
-        if (showHelpDialog) {
-            AlertDialog(
-                onDismissRequest = { showHelpDialog = false },
-                title = { Text("Help & Support", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("• Manage Students & Staff via bottom navigation.", fontSize = 13.sp)
-                        Text("• Tapping school name reveals institutional statistics and directory counts.", fontSize = 13.sp)
-                        Text("• All changes synchronize directly to local offline cache and cloud database.", fontSize = 13.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("For technical support contact: support@schoolapp.io", fontSize = 12.sp, color = colors.brandPrimary, fontWeight = FontWeight.SemiBold)
-                    }
-                },
-                confirmButton = {
-                    Button(onClick = { showHelpDialog = false }) {
-                        Text("Got it")
                     }
                 }
             )
@@ -1697,12 +1921,6 @@ AddNewOptionItem(
                             .verticalScroll(rememberScrollState()).imePadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Paste your previously exported JSON backup below. This will restore all your classes, students, staff, fee payments, and expenses.",
-                            fontSize = 12.sp,
-                            color = colors.textSecondary
-                        )
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1790,7 +2008,6 @@ AddNewOptionItem(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text("Import Admitted Students", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = colors.textPrimary)
-                            Text("Upload student register from Excel (.xlsx / .csv)", fontSize = 11.sp, color = colors.textSecondary)
                         }
                     }
                 },
@@ -1801,26 +2018,6 @@ AddNewOptionItem(
                             .verticalScroll(rememberScrollState()).imePadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = colors.brandPrimary.copy(alpha = 0.1f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Supported Excel Columns:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = colors.brandPrimary)
-                                Text(
-                                    text = "Roll No | Student Name | Class | Father Name | Mother Name | Phone | Pending Due | Gender | Admission Date | DOB | Caste | Address",
-                                    fontSize = 11.sp,
-                                    color = colors.textPrimary
-                                )
-                                Text(
-                                    text = "• Leave Roll No blank to auto-assign 1, 2, 3... per class.\n• Put any old unpaid balance in 'Pending Due'.",
-                                    fontSize = 10.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1866,11 +2063,6 @@ AddNewOptionItem(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.textPrimary
-                                )
-                                Text(
-                                    text = "Dues start strictly from admission month. Matches existing school classes only (never creates new classes).",
-                                    fontSize = 10.sp,
-                                    color = colors.textSecondary
                                 )
                             }
                         }
@@ -2288,17 +2480,17 @@ AddNewOptionItem(
 
         LaunchedEffect(schoolCode) {
             schoolData = database.schoolDao().getSchoolByCode(schoolCode)
-            subjectsStr = schoolData?.masterSubjects ?: "Bengali, English, Mathematics, Science, Geography, History, Computer, Drawing, General Knowledge, Physical Education"
+            subjectsStr = schoolData?.masterSubjects?.takeIf { it.isNotBlank() } ?: "Bengali, English, Mathematics, Science, Geography, History, Computer, Drawing, General Knowledge, Physical Education"
         }
 
         Dialog(onDismissRequest = { showManageSubjectsDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.bgCard,
-                border = BorderStroke(1.dp, colors.borderCard),
-                modifier = Modifier.fillMaxWidth().padding(16.dp)
+   border = BorderStroke(1.dp, colors.borderCard),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
             ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Manage School Subjects", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.textPrimary)
                     Text("Add or remove subjects available across your school.", fontSize = 12.sp, color = colors.textSecondary)
 
@@ -2364,14 +2556,28 @@ AddNewOptionItem(
                         Button(
                             onClick = {
                                 scope.launch {
-                                    val currentSchool = database.schoolDao().getSchoolByCode(schoolCode)
-                                    if (currentSchool != null) {
-                                        val updated = currentSchool.copy(masterSubjects = subjectsStr)
-                                        database.schoolDao().insertSchool(updated)
-                                        try {
-                                            FirestoreSyncService(database).pushSchoolProfile(schoolCode, updated.schoolName, subjectsStr)
-                                        } catch (_: Exception) {}
+                                    if (newSubInput.isNotBlank() && !currentList.contains(newSubInput.trim())) {
+                                        currentList.add(newSubInput.trim())
+                                        newSubInput = ""
                                     }
+                                    val finalSubjects = currentList.joinToString(", ").ifBlank {
+                                        "Bengali, English, Mathematics, Science, Geography, History, Computer, Drawing, General Knowledge, Physical Education"
+                                    }
+                                    subjectsStr = finalSubjects
+                                    val currentSchool = database.schoolDao().getSchoolByCode(schoolCode)
+                                    val updated = (currentSchool ?: com.school.manage.core.database.entity.SchoolEntity(
+                                        schoolCode = schoolCode,
+                                        schoolName = schoolName.ifBlank { schoolName.ifBlank { "School Portal" } },
+                                        phone = "",
+                                        email = "",
+                                        address = "",
+                                        password = "India360@"
+                                    )).copy(masterSubjects = finalSubjects)
+                                    database.schoolDao().insertSchool(updated)
+                                    schoolRecord = updated
+                                    val sync = FirestoreSyncService(database)
+                                    sync.saveSchoolToCloud(updated)
+                                    sync.pushSchoolProfile(schoolCode, updated.schoolName, finalSubjects)
                                     showManageSubjectsDialog = false
                                     if (batches.none { it.defaultMonthlyTuition > 0.0 || it.feeTemplateRaw.isNotBlank() }) {
                                         showSetAdmissionFeeDialog = true
