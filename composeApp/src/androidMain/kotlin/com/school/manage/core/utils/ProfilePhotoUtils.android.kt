@@ -1,4 +1,8 @@
 package com.school.manage.core.utils
+import androidx.core.content.ContextCompat
+import android.widget.Toast
+import android.content.pm.PackageManager
+import android.Manifest
 
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -134,11 +138,12 @@ actual fun rememberCameraCaptureLauncher(onPhotoCaptured: (String) -> Unit): () 
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
+                Toast.makeText(context, "Failed to process photo: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    return {
+    fun launchCameraNow() {
         try {
             val cacheFile = File(context.cacheDir, "camera_attachment_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
@@ -146,6 +151,29 @@ actual fun rememberCameraCaptureLauncher(onPhotoCaptured: (String) -> Unit): () 
             cameraLauncher.launch(uri)
         } catch (e: Exception) {
             e.printStackTrace()
+            Toast.makeText(context, "Camera error: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            launchCameraNow()
+        } else {
+            Toast.makeText(context, "Camera permission is required to capture photos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    return {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            launchCameraNow()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 }
