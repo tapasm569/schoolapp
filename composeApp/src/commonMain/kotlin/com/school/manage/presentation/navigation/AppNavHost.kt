@@ -23,6 +23,8 @@ import com.school.manage.presentation.theme.SchoolAppTheme
 
 @Composable
 fun AppNavHost(database: AppDatabase) {
+    com.school.manage.core.utils.AppUpdateChecker()
+
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     var isDarkTheme by remember { mutableStateOf(false) }

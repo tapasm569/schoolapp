@@ -49,8 +49,9 @@ android {
         applicationId = "com.school.manage"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.0"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = 100 + ciRunNumber
+        versionName = "1.0.$ciRunNumber"
     }
 
     signingConfigs {

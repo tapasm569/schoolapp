@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -54,3 +57,22 @@ jobs:
           path: composeApp/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Generate version.json & Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER_CODE=$((100 + ${{ github.run_number }}))
+          VER_NAME="1.0.${{ github.run_number }}"
+          APK_FILE=$(find composeApp/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "$APK_FILE" SchoolApp.apk
+          cat << JSON > version.json
+          {
+            "versionCode": ${VER_CODE},
+            "versionName": "${VER_NAME}",
+            "apkUrl": "https://github.com/tapasm569/schoolapp/releases/download/latest-build/SchoolApp.apk",
+            "releaseNotes": "Latest bug fixes and improvements for SchoolApp."
+          }
+          JSON
+          (gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title "Latest Build (SchoolApp)" --notes "Automated Android build" || true)
+          gh release upload latest-build SchoolApp.apk version.json --clobber
