@@ -1318,62 +1318,6 @@ AddNewOptionItem(
                         }
                     }
 
-                    // Cloud Auto-Push Sync Button
-                    Surface(
-                        onClick = {
-                            if (!isCloudSyncing) {
-                                isCloudSyncing = true
-                                cloudSyncStatusMessage = "Syncing with cloud..."
-                                scope.launch {
-                                    try {
-                                        FirestoreSyncService(database).restoreAllFromCloud(schoolCode)
-                                        cloudSyncStatusMessage = "✓ Cloud data refreshed!"
-                                    } catch (e: Exception) {
-                                        cloudSyncStatusMessage = "Sync error: ${e.message}"
-                                    } finally {
-                                        isCloudSyncing = false
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.brandPrimary.copy(alpha = 0.12f),
-                        border = BorderStroke(1.2.dp, colors.brandPrimary),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (isCloudSyncing) "⏳" else "☁️", fontSize = 20.sp)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = if (isCloudSyncing) "Syncing to Firebase..." else "Sync All Data to Cloud",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = colors.brandPrimary
-                                    )
-                                    Text(
-                                        text = cloudSyncStatusMessage ?: "Tap to upload students, staff & fees",
-                                        fontSize = 11.sp,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
-                            if (isCloudSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.brandPrimary
-                                )
-                            } else {
-                                Text("➔", fontSize = 16.sp, color = colors.brandPrimary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
