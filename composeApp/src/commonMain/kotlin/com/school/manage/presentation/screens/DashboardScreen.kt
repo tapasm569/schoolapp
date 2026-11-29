@@ -337,6 +337,10 @@ fun DashboardScreen(
     var newSchoolCodeInput by remember { mutableStateOf(schoolCode) }
     var showBatchSessionDialog by remember { mutableStateOf(false) }
     var showWeeklyOffDialog by remember { mutableStateOf(false) }
+    var currentWeeklyOffDays by remember { mutableStateOf("SUNDAY") }
+    LaunchedEffect(schoolCode) {
+        currentWeeklyOffDays = database.schoolDao().getSchoolByCode(schoolCode)?.weeklyOffDays ?: "SUNDAY"
+    }
     var selectedWeeklyOffDays by remember { mutableStateOf(setOf("SUNDAY")) }
     var showResetPasswordDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
@@ -1339,7 +1343,7 @@ AddNewOptionItem(
 
                 Surface(
                     onClick = {
-                        selectedWeeklyOffDays = WeeklyOffHelper.parseDays(school?.weeklyOffDays ?: "SUNDAY")
+                        selectedWeeklyOffDays = WeeklyOffHelper.parseDays(currentWeeklyOffDays)
                         showWeeklyOffDialog = true
                     },
                     shape = RoundedCornerShape(16.dp),
@@ -1359,7 +1363,7 @@ AddNewOptionItem(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Closed: ${WeeklyOffHelper.formatReadable(school?.weeklyOffDays ?: "SUNDAY")}",
+                                text = "Closed: ${WeeklyOffHelper.formatReadable(currentWeeklyOffDays)}",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1813,6 +1817,7 @@ AddNewOptionItem(
                 Button(
                     onClick = {
                         val encoded = WeeklyOffHelper.encodeDays(selectedWeeklyOffDays)
+                        currentWeeklyOffDays = encoded
                         scope.launch {
                             val existing = database.schoolDao().getSchoolByCode(schoolCode)
                             if (existing != null) {

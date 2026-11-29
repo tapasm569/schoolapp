@@ -86,7 +86,7 @@ fun AttendanceScreen(
     LaunchedEffect(schoolCode) {
         schoolWeeklyOffDays = database.schoolDao().getSchoolByCode(schoolCode)?.weeklyOffDays ?: "SUNDAY"
     }
-    val isSelectedDateWeeklyOff = WeeklyOffHelper.isWeeklyOff(showDatePicker, schoolWeeklyOffDays)
+    val isSelectedDateWeeklyOff = WeeklyOffHelper.isWeeklyOff(date, schoolWeeklyOffDays)
 
     var selectedClass by remember { mutableStateOf<String?>(null) }
     var savedMessage by remember { mutableStateOf("") }
