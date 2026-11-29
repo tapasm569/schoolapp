@@ -1,4 +1,5 @@
 package com.school.manage.presentation.screens
+import com.school.manage.core.utils.WeeklyOffHelper
 import dev.gitlive.firebase.database.database
 import dev.gitlive.firebase.Firebase
 
@@ -335,6 +336,8 @@ fun DashboardScreen(
     var showChangeCodeDialog by remember { mutableStateOf(false) }
     var newSchoolCodeInput by remember { mutableStateOf(schoolCode) }
     var showBatchSessionDialog by remember { mutableStateOf(false) }
+    var showWeeklyOffDialog by remember { mutableStateOf(false) }
+    var selectedWeeklyOffDays by remember { mutableStateOf(setOf("SUNDAY")) }
     var showResetPasswordDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -1333,6 +1336,43 @@ AddNewOptionItem(
                     )
 
                     // Option 2: Reset Password
+
+                Surface(
+                    onClick = {
+                        selectedWeeklyOffDays = WeeklyOffHelper.parseDays(school?.weeklyOffDays ?: "SUNDAY")
+                        showWeeklyOffDialog = true
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Weekly Off Days",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Closed: ${WeeklyOffHelper.formatReadable(school?.weeklyOffDays ?: "SUNDAY")}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = ">",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                     HamburgerOptionItem(
                         icon = "🔑",
                         title = "Reset Password",
@@ -1709,7 +1749,88 @@ AddNewOptionItem(
             )
         }
 
-        if (showResetPasswordDialog) {
+        
+    if (showWeeklyOffDialog) {
+        AlertDialog(
+            onDismissRequest = { showWeeklyOffDialog = false },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = "Select Weekly Off Days",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Choose which days your school remains closed every week:",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    WeeklyOffHelper.ALL_DAYS.forEach { day ->
+                        val isChecked = day in selectedWeeklyOffDays
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedWeeklyOffDays = if (isChecked) {
+                                        selectedWeeklyOffDays - day
+                                    } else {
+                                        selectedWeeklyOffDays + day
+                                    }
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    selectedWeeklyOffDays = if (checked) {
+                                        selectedWeeklyOffDays + day
+                                    } else {
+                                        selectedWeeklyOffDays - day
+                                    }
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = day.lowercase().replaceFirstChar { it.uppercase() },
+                                fontSize = 14.sp,
+                                fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWeeklyOffDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val encoded = WeeklyOffHelper.encodeDays(selectedWeeklyOffDays)
+                        scope.launch {
+                            val existing = database.schoolDao().getSchoolByCode(schoolCode)
+                            if (existing != null) {
+                                val updatedSchool = existing.copy(weeklyOffDays = encoded)
+                                database.schoolDao().insertSchool(updatedSchool)
+                                
+                            }
+                        }
+                        showWeeklyOffDialog = false
+                    }
+                ) {
+                    Text("Save")
+                }
+            }
+        )
+    }
+
+    if (showResetPasswordDialog) {
             AlertDialog(
                 onDismissRequest = {
                     showResetPasswordDialog = false

@@ -205,7 +205,8 @@ class FirestoreSyncService(private val database: AppDatabase) {
                         email = em,
                         address = addr,
                         masterSubjects = mSubj,
-                        photoBase64 = p64
+                        photoBase64 = p64,
+                        weeklyOffDays = infoMap?.get("weeklyOffDays")?.toString()?.ifBlank { "SUNDAY" } ?: "SUNDAY"
                     )
                 )
             }
@@ -247,7 +248,8 @@ class FirestoreSyncService(private val database: AppDatabase) {
                 phone = ph,
                 email = em,
                 address = addr,
-                photoBase64 = p64
+                photoBase64 = p64,
+                        weeklyOffDays = map["weeklyOffDays"]?.toString()?.ifBlank { "SUNDAY" } ?: "SUNDAY"
             )
             database.schoolDao().registerSchool(school)
             school
@@ -271,7 +273,8 @@ class FirestoreSyncService(private val database: AppDatabase) {
                         "email" to school.email,
                         "address" to school.address,
                         "masterSubjects" to school.masterSubjects,
-                        "photoBase64" to school.photoBase64
+                        "photoBase64" to school.photoBase64,
+                        "weeklyOffDays" to school.weeklyOffDays
                     )
                 )
             } catch (e: Exception) {

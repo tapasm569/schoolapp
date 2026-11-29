@@ -33,7 +33,7 @@ import com.school.manage.core.database.entity.*
         OnlineClassEntity::class,
         QuestionBankEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

@@ -32,7 +32,8 @@ interface SchoolDao {
                 email = school.email.ifBlank { existing.email },
                 address = school.address.ifBlank { existing.address },
                 masterSubjects = school.masterSubjects.ifBlank { existing.masterSubjects },
-                photoBase64 = school.photoBase64.ifBlank { existing.photoBase64 }
+                photoBase64 = school.photoBase64.ifBlank { existing.photoBase64 },
+                weeklyOffDays = school.weeklyOffDays.ifBlank { existing.weeklyOffDays }
             )
         } else {
             school

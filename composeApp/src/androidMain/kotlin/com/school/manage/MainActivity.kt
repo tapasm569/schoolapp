@@ -15,6 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.google.firebase.FirebaseApp
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.initialize
@@ -64,6 +66,11 @@ class MainActivity : ComponentActivity() {
             e.printStackTrace()
         }
         
+        val migration12To13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE schools ADD COLUMN weeklyOffDays TEXT NOT NULL DEFAULT 'SUNDAY'")
+            }
+        }
         val database = Room.databaseBuilder(
             applicationContext,
             AppDatabase::class.java,

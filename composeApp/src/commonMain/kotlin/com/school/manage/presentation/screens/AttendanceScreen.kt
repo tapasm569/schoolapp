@@ -1,4 +1,5 @@
 package com.school.manage.presentation.screens
+import com.school.manage.core.utils.WeeklyOffHelper
 
 import com.school.manage.core.utils.getSystemCurrentDate
 import androidx.compose.foundation.BorderStroke
@@ -81,6 +82,12 @@ fun AttendanceScreen(
         mutableStateOf(getSystemCurrentDate().formatted)
     }
     var showDatePicker by remember { mutableStateOf(false) }
+    var schoolWeeklyOffDays by remember { mutableStateOf("SUNDAY") }
+    LaunchedEffect(schoolCode) {
+        schoolWeeklyOffDays = database.schoolDao().getSchoolByCode(schoolCode)?.weeklyOffDays ?: "SUNDAY"
+    }
+    val isSelectedDateWeeklyOff = WeeklyOffHelper.isWeeklyOff(showDatePicker, schoolWeeklyOffDays)
+
     var selectedClass by remember { mutableStateOf<String?>(null) }
     var savedMessage by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
@@ -269,7 +276,22 @@ fun AttendanceScreen(
             }
         }
     ) { padding ->
-        LazyColumn(
+        if (isSelectedDateWeeklyOff) {
+                Surface(
+                    color = Color(0xFFFEF3C7),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "School Closed (Weekly Off: ${WeeklyOffHelper.formatReadable(schoolWeeklyOffDays)}). You can still mark attendance for a special working day.",
+                        color = Color(0xFF92400E),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+            LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
