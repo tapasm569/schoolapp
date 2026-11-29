@@ -9,8 +9,8 @@ data class LeaveRequestEntity(
     val schoolCode: String = "",
     val applicantName: String = "",
     val applicantType: String = "STUDENT",
-    val startDate: String = "03/10/2026",
-    val endDate: String = "04/10/2026",
+    val startDate: String = "",
+    val endDate: String = "",
     val reason: String = "",
     val status: String = "PENDING"
 )
@@ -35,7 +35,7 @@ data class OnlineClassEntity(
     val subject: String = "",
     val title: String = "",
     val meetingUrl: String = "",
-    val classDate: String = "03/10/2026",
+    val classDate: String = "",
     val classTime: String = "10:00 AM"
 )
 

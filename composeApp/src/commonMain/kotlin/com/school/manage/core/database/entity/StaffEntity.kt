@@ -11,7 +11,7 @@ data class StaffEntity(
     val role: String = "Teacher",
     val phone: String = "",
     val salary: Double = 0.0,
-    val joinDate: String = "02/10/2026",
+    val joinDate: String = "",
     val gender: String = "Male",
     val whatsapp: String = "",
     val address: String = "",

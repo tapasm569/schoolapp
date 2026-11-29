@@ -10,7 +10,7 @@ data class ExamEntity(
     val title: String = "",
     val gradeClass: String = "",
     val subject: String = "",
-    val examDate: String = "03/10/2026",
+    val examDate: String = "",
     val maxMarks: Double = 100.0
 )
 

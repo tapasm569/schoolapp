@@ -1389,6 +1389,10 @@
         gradeClass: st.gradeClass || '',
         feeMonth: feeMonth,
         amountPaid: amountPaid,
+        baseAmount: amountPaid,
+        lateFeeAmount: 0,
+        waivedFineAmount: 0,
+        receiptNo: `REC-${String(id).slice(-6)}`,
         paymentDate: payDate,
         paymentMode: mode,
         remarks: amountPaid < selectedDueAmount ? `Partial payment. Remaining ₹${selectedDueAmount - amountPaid} carried forward.` : 'Full settlement'
@@ -1904,6 +1908,10 @@
         gradeClass: st.gradeClass || '',
         feeMonth: document.getElementById('feeMonthInput').value.trim(),
         amountPaid: Number(document.getElementById('feeAmountInput').value) || 0,
+        baseAmount: Number(document.getElementById('feeAmountInput').value) || 0,
+        lateFeeAmount: 0,
+        waivedFineAmount: 0,
+        receiptNo: `REC-${String(id).slice(-6)}`,
         paymentDate: toDDMMYYYY(document.getElementById('feePaymentDateInput').value),
         paymentMode: "CASH",
         remarks: "Direct Portal Payment"

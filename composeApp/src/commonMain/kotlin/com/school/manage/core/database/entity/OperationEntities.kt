@@ -11,7 +11,7 @@ data class EnquiryEntity(
     val parentName: String = "",
     val phone: String = "",
     val gradeClass: String = "",
-    val date: String = "03/10/2026",
+    val date: String = "",
     val status: String = "NEW",
     val notes: String = ""
 )
@@ -22,7 +22,7 @@ data class StaffLogEntity(
     val schoolCode: String = "",
     val staffId: Long = 0L,
     val staffName: String = "",
-    val date: String = "03/10/2026",
+    val date: String = "",
     val checkIn: String = "09:00 AM",
     val checkOut: String = "03:30 PM",
     val activityNote: String = "Classes conducted as scheduled",
@@ -37,5 +37,5 @@ data class AnnouncementEntity(
     val message: String = "",
     val targetAudience: String = "ALL",
     val priority: String = "NORMAL",
-    val date: String = "03/10/2026"
+    val date: String = ""
 )

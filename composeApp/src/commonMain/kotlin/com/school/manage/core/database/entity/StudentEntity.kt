@@ -14,7 +14,7 @@ data class StudentEntity(
     val guardianName: String = "",
     val phone: String = "",
     val monthlyFee: Double = 0.0,
-    val admissionDate: String = "02/10/2026",
+    val admissionDate: String = "",
     val fatherName: String = "",
     val motherName: String = "",
     val dob: String = "",

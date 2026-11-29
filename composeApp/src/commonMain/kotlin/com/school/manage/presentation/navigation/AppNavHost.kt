@@ -102,12 +102,14 @@ fun AppNavHost(database: AppDatabase) {
                     onStudentLoginSuccess = { studentId ->
                         currentStudentId = studentId
                         scope.launch {
-                            database.sessionDao().saveSession(
-                                SessionEntity(
-                                    role = "STUDENT",
-                                    studentId = studentId
-                                )
+                            val resolvedStudentCode = database.studentDao().getStudentById(studentId)?.schoolCode?.ifBlank { currentSchoolCode } ?: currentSchoolCode
+                        database.sessionDao().saveSession(
+                            SessionEntity(
+                                role = "STUDENT",
+                                schoolCode = resolvedStudentCode,
+                                studentId = studentId
                             )
+                        )
                         }
                         navController.navigate("student_portal") { popUpTo("login") { inclusive = true } }
                     },
